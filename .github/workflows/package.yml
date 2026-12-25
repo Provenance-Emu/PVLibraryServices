@@ -1,0 +1,23 @@
+name: PVLibraryServices
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, tvOS]
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -scheme PVLibraryServices-Package -destination "generic/platform=$PLATFORM Simulator" CODE_SIGNING_ALLOWED=NO build-for-testing
+        env:
+          PLATFORM: ${{ matrix.platform }}
+  host:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
