@@ -6,13 +6,22 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: macos-26
+    # Keep forks, automation and manual runs on hosted Macs. Member branches can
+    # use the existing Studio pool when hosted arm64 capacity is exhausted.
+    runs-on: >-
+      ${{ github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.author_association == 'MEMBER' &&
+          fromJSON('["self-hosted","macOS","ARM64","studio"]') || 'macos-26' }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         platform: [iOS, tvOS]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: xcodebuild -scheme PVLibraryServices-Package -destination "generic/platform=$PLATFORM Simulator" CODE_SIGNING_ALLOWED=NO build-for-testing
         env:
           PLATFORM: ${{ matrix.platform }}
