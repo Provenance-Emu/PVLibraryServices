@@ -31,7 +31,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/Provenance-Emu/PVSystems.git", from: "1.0.5"),
         .package(url: "https://github.com/Provenance-Emu/PVLogging.git", .upToNextMinor(from: "1.0.1")),
-        .package(url: "https://github.com/Provenance-Emu/emulator-content-server.git", exact: "0.1.13"),
+        .package(url: "https://github.com/Provenance-Emu/emulator-content-server.git", exact: "0.1.14"),
         .package(url: "https://github.com/Provenance-Emu/PVRemoteLibrary.git", exact: "0.3.6"),
         .package(url: "https://github.com/Provenance-Emu/ContinuityKit.git", exact: "2.0.3"),
         .package(url: "https://github.com/Provenance-Emu/PVWebServer.git", from: "1.3.6")
