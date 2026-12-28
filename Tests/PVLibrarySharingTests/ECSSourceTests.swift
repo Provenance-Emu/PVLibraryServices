@@ -25,6 +25,8 @@ final class FakeContentServer: @unchecked Sendable {
     var repeatCursor = false
     /// Offers the whole-library snapshot in capabilities and answers it; off, it is an older server.
     var servesSnapshot = false
+    var indexedBrowse = false
+    private(set) var snapshotIndexFlags: [String?] = []
     private(set) var pageReads = 0
     private(set) var snapshotReads = 0
     private(set) var snapshotNotModified = 0
@@ -49,7 +51,7 @@ final class FakeContentServer: @unchecked Sendable {
             return json(["protocol": ["major": major, "minor": 0, "path": "/api/v1"], "minClientVersion": "1.0",
                          "features": ["rangeRequests": true, "multiRange": false, "resumableUploads": true, "changeFeed": true,
                                       "guestGrants": true, "virtualFormats": [], "webdav": false, "natTraversal": false,
-                                      "librarySnapshot": servesSnapshot],
+                                      "librarySnapshot": servesSnapshot, "indexedBrowse": indexedBrowse],
                          "limits": ["maxUploadBytes": 1, "maxPageSize": maxPageSize], "authentication": ["bearer"]])
         case ("POST", "/api/v1/auth/login"):
             guard let body = request.body, let login = try? JSONSerialization.jsonObject(with: body) as? [String: String],
@@ -73,6 +75,7 @@ final class FakeContentServer: @unchecked Sendable {
             return json(["items": [["id": "lib1", "name": "Library", "ownerId": "u1", "revision": 1, "createdAt": "x"]], "nextCursor": NSNull()])
         case ECSSource.snapshotPath where servesSnapshot:
             snapshotReads += 1
+            snapshotIndexFlags.append(request.query["indexed"])
             if request.header("If-None-Match") == "\"v1\"" {
                 snapshotNotModified += 1
                 return ServerResponse(status: 304)
@@ -154,6 +157,7 @@ private actor CatalogueTimeoutTransport: LibraryHTTPTransport {
     let transport: InProcessTransport
     var failures: [String: Int]
     private(set) var attempts: [String: Int] = [:]
+    private(set) var timeouts: [String: [TimeInterval]] = [:]
 
     init(server: FakeContentServer, failures: [String: Int]) {
         transport = InProcessTransport { server.handle($0) }
@@ -163,6 +167,7 @@ private actor CatalogueTimeoutTransport: LibraryHTTPTransport {
     func send(_ request: LibraryHTTPRequest) async throws -> LibraryHTTPResponse {
         let path = request.url.path
         attempts[path, default: 0] += 1
+        timeouts[path, default: []].append(URLSessionLibraryTransport().urlRequest(for: request).timeoutInterval)
         if failures[path, default: 0] > 0 {
             failures[path, default: 0] -= 1
             throw URLError(.timedOut)
@@ -325,6 +330,27 @@ final class ECSSourceTests: XCTestCase {
         XCTAssertEqual(progress.counts, [2, 3])
     }
 
+    func testIndexedSnapshotRetryKeepsTheSameAccountAndReusesTheVersion() async throws {
+        let fake = FakeContentServer()
+        fake.servesSnapshot = true
+        fake.indexedBrowse = true
+        let transport = CatalogueTimeoutTransport(server: fake, failures: [ECSSource.snapshotPath: 1])
+        let ecs = ECSSource(server: server, username: "joe", password: "hunter2", deviceName: "Provenance",
+                            tokens: InMemoryECSTokenStore(), transport: transport)
+        let first = try await ecs.wholeCatalogue(libraryIDs: ["lib1"])
+        let again = try await ecs.wholeCatalogue(libraryIDs: ["lib1"])
+        let attempts = await transport.attempts
+        XCTAssertEqual(first.items.count, 3)
+        XCTAssertEqual(again.items.count, 3)
+        XCTAssertEqual(attempts[ECSSource.snapshotPath], 3)
+        let timeouts = await transport.timeouts
+        XCTAssertEqual(timeouts[ECSSource.snapshotPath], [60, 60, 60])
+        XCTAssertEqual(timeouts["/api/v1/capabilities"], [8, 8])
+        XCTAssertEqual(fake.snapshotIndexFlags, ["true", "true"])
+        XCTAssertEqual(fake.snapshotNotModified, 1)
+        XCTAssertEqual(fake.logins, 1)
+    }
+
     func testWholeCatalogueUsesTheSnapshotWhenOffered() async throws {
         let fake = FakeContentServer()
         fake.servesSnapshot = true
@@ -333,6 +359,7 @@ final class ECSSourceTests: XCTestCase {
         let all = try await ecs.wholeCatalogue(libraryIDs: libraries.map(\.id))
         XCTAssertEqual(all.items.map(\.id), ["i1", "i3"])
         XCTAssertEqual(fake.snapshotReads, 1)
+        XCTAssertEqual(fake.snapshotIndexFlags, [nil])
         XCTAssertEqual(fake.pageReads, 0)
 
         // A second load sends the version back and keeps the games it already has.

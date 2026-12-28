@@ -15,6 +15,8 @@ public struct LibraryHTTPRequest: Sendable, Equatable {
     public var method: String
     public var headers: [String: String]
     public var body: Data?
+    /// A per-read override for large responses. Ordinary requests use the transport default.
+    var idleTimeout: TimeInterval?
 
     public init(url: URL, method: String = "GET", headers: [String: String] = [:], body: Data? = nil) {
         self.url = url
@@ -268,13 +270,19 @@ public struct URLSessionLibraryTransport: LibraryHTTPTransport {
         }
     }
 
-    public func send(_ request: LibraryHTTPRequest) async throws -> LibraryHTTPResponse {
-        var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    func urlRequest(for request: LibraryHTTPRequest) -> URLRequest {
+        var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                    timeoutInterval: request.idleTimeout ?? timeout)
         urlRequest.httpMethod = request.method
         urlRequest.httpBody = request.body
         for (name, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
+        return urlRequest
+    }
+
+    public func send(_ request: LibraryHTTPRequest) async throws -> LibraryHTTPResponse {
+        let urlRequest = urlRequest(for: request)
         let (data, response) = try await session.data(for: urlRequest, delegate: followsRedirects ? nil : LibraryRedirectPolicy())
         guard let http = response as? HTTPURLResponse else {
             throw LibrarySharingError.invalidResponse(status: 0)

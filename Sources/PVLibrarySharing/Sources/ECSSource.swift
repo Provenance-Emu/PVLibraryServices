@@ -276,13 +276,9 @@ public actor ECSSource: LibrarySource {
     private static let maximumPagesPerLibrary = 5000
     /// Whether the server said it offers the snapshot, from the last capabilities read.
     private var offersSnapshot = false
+    private var offersIndexedBrowse = false
     /// The last snapshot of each library and its version, sent back as If-None-Match.
     private var snapshots: [String: (version: String, items: [RemoteLibraryItem])] = [:]
-
-    private struct SnapshotFeature: Decodable {
-        struct Features: Decodable { var librarySnapshot: Bool? }
-        var features: Features?
-    }
 
     private struct Snapshot: Decodable {
         var version: String
@@ -330,11 +326,18 @@ public actor ECSSource: LibrarySource {
         try Task.checkCancellation()
         var components = URLComponents(url: server.appendingRoute(Self.snapshotPath), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "libraryId", value: library), URLQueryItem(name: "category", value: "games")]
+        // Use the last scan for bulk browsing. Checking each drive can stall a large library.
+        if offersIndexedBrowse {
+            components?.queryItems?.append(URLQueryItem(name: "indexed", value: "true"))
+        }
         guard let url = components?.url else { throw LibrarySharingError.unreachable }
         let held = snapshots[library]
         var headers: [String: String] = [:]
         if let held { headers["If-None-Match"] = "\"\(held.version)\"" }
-        let response = try await authorized(LibraryHTTPRequest(url: url, headers: headers), catalogueRead: true)
+        var request = LibraryHTTPRequest(url: url, headers: headers)
+        // A whole library can take longer to produce than a single browse page.
+        request.idleTimeout = 60
+        let response = try await authorized(request, catalogueRead: true)
         switch response.status {
         case 200: break
         case 304 where held != nil:
@@ -550,7 +553,8 @@ public actor ECSSource: LibrarySource {
             throw LibrarySharingError.unsupportedServer("protocol \(capabilities.protocol.major).\(capabilities.protocol.minor)")
         }
         pageSize = max(1, capabilities.limits.maxPageSize)
-        offersSnapshot = (try? JSONDecoder().decode(SnapshotFeature.self, from: response.body))?.features?.librarySnapshot == true
+        offersSnapshot = capabilities.features.librarySnapshot == true
+        offersIndexedBrowse = capabilities.features.indexedBrowse == true
     }
 
     /// Every page of a cursor-paged list.
