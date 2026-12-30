@@ -26,11 +26,9 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
   host:
-    runs-on: >-
-      ${{ github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          github.event.pull_request.author_association == 'MEMBER' &&
-          fromJSON('["self-hosted","macOS","ARM64","studio"]') || 'macos-26' }}
+    # URLSession loopback tests need a user session. AppSSO traps on the
+    # headless Studio workers before the first request reaches the server.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
