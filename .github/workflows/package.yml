@@ -26,7 +26,12 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
   host:
-    runs-on: macos-26
+    # URLSession loopback tests need a user session. AppSSO traps on the
+    # headless Studio workers before the first request reaches the server.
+    runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: swift test
